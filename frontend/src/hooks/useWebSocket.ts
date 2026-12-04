@@ -53,6 +53,7 @@ export function useWebSocket(handlers: UseWebSocketHandlers = {}) {
 
   const socketRef = useRef<Socket | null>(null);
   const nativeWsRef = useRef<WebSocket | null>(null);
+  const nativeStreamingReadyRef = useRef<boolean>(false);
   const handlersRef = useRef(handlers);
   const manualCloseRef = useRef(false);
   const reconnectTimerRef = useRef<number | null>(null);
@@ -77,6 +78,7 @@ export function useWebSocket(handlers: UseWebSocketHandlers = {}) {
       nativeWsRef.current.close();
       nativeWsRef.current = null;
     }
+    nativeStreamingReadyRef.current = false;
   }, []);
 
   const connectNative = useCallback(
@@ -98,6 +100,7 @@ export function useWebSocket(handlers: UseWebSocketHandlers = {}) {
       nativeWsRef.current = ws;
 
       ws.onopen = () => {
+        nativeStreamingReadyRef.current = false;
         setState("connected");
         setReconnectAttempt(0);
         setLastError(null);
@@ -116,6 +119,14 @@ export function useWebSocket(handlers: UseWebSocketHandlers = {}) {
             type?: string;
             payload?: unknown;
             segment?: unknown;
+            segments?: Array<{
+              id?: string;
+              text?: string;
+              speaker?: number | string | null;
+              speakerLabel?: string | null;
+              startMs?: number;
+              endMs?: number;
+            }>;
             text?: string;
             speaker?: number | string | null;
             speakerLabel?: string | null;
@@ -135,16 +146,29 @@ export function useWebSocket(handlers: UseWebSocketHandlers = {}) {
             handlersRef.current.onSessionReady?.(
               payload as { meetingId: string; sessionId: string }
             );
+          } else if (evtName === "audio.started") {
+            nativeStreamingReadyRef.current = true;
+          } else if (evtName === "audio.stopped") {
+            nativeStreamingReadyRef.current = false;
           } else if (
             evtName === "transcript:interim" ||
             evtName === "transcript.interim"
           ) {
-            const p = payload as WsTranscriptPayload & {
+            const firstSeg = Array.isArray(msg.segments)
+              ? msg.segments[0]
+              : undefined;
+            const combinedText = Array.isArray(msg.segments)
+              ? msg.segments.map((s) => s.text || "").join(" ").trim()
+              : undefined;
+            const p = (firstSeg ?? payload) as WsTranscriptPayload & {
               startMs?: number;
               speakerLabel?: string;
             };
+            const text = combinedText ?? p.text;
+            if (!text) return;
             handlersRef.current.onInterimTranscript?.({
               ...p,
+              text,
               id: p.id || `interim-${Date.now()}`,
               speaker:
                 p.speakerLabel ||
@@ -357,6 +381,9 @@ export function useWebSocket(handlers: UseWebSocketHandlers = {}) {
         typeof payload === "object" &&
         "data" in payload
       ) {
+        if (!nativeStreamingReadyRef.current) {
+          return false;
+        }
         const data = (payload as { data: ArrayBuffer }).data;
         nativeWsRef.current.send(data);
         return true;

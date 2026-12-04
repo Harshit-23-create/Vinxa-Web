@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { apiClient, ApiError } from "@/services/api";
+import { AxiosError } from "axios";
+import { apiClient, ApiError, normalizeApiError } from "@/services/api";
 import { capabilityService } from "@/services/capability.service";
 import { sanitizeShareToken } from "@/utils/format";
 import { buildMeetingMarkdown } from "@/utils/export";
@@ -44,6 +45,30 @@ describe("Capability Layer, Share Security & Export Utils", () => {
 
   it("sanitizes share tokens against injection characters", () => {
     expect(sanitizeShareToken("abc_123-XYZ/../../etc")).toBe("abc_123-XYZetc");
+  });
+
+  it("extracts nested backend error.message cleanly instead of [object Object]", () => {
+    const err = new AxiosError(
+      "Unauthorized",
+      "ERR_BAD_REQUEST",
+      undefined,
+      undefined,
+      {
+        status: 401,
+        statusText: "Unauthorized",
+        headers: {},
+        config: {} as never,
+        data: {
+          error: {
+            code: "INVALID_CREDENTIALS",
+            message: "Invalid email or password",
+          },
+        },
+      }
+    );
+    const normalized = normalizeApiError(err);
+    expect(normalized.message).toBe("Invalid email or password");
+    expect(normalized.code).toBe("UNAUTHORIZED");
   });
 
   it("builds valid Markdown export with summary, decisions, action items, and transcript", () => {

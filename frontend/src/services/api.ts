@@ -83,7 +83,7 @@ export function normalizeApiError(error: unknown): ApiError {
   if (axios.isAxiosError(error)) {
     const axiosErr = error as AxiosError<{
       message?: string;
-      error?: string;
+      error?: string | { code?: string; message?: string; details?: unknown };
       code?: string;
       details?: unknown;
     }>;
@@ -98,7 +98,16 @@ export function normalizeApiError(error: unknown): ApiError {
     }
 
     const { status, data } = axiosErr.response;
-    const serverMessage = data?.message || data?.error;
+    const serverMessage =
+      typeof data?.message === "string"
+        ? data.message
+        : typeof data?.error === "string"
+        ? data.error
+        : typeof data?.error === "object" &&
+          data.error !== null &&
+          typeof data.error.message === "string"
+        ? data.error.message
+        : undefined;
 
     if (status === 401) {
       return new ApiError({

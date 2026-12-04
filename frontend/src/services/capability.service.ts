@@ -62,8 +62,20 @@ export const capabilityService = {
       if (apiErr.status === 404 || apiErr.status === 501) {
         try {
           await apiClient.get("/health", { timeout: 5000 });
+          const unsupportedByDefault = new Set<CapabilityKey>([
+            "assistant",
+            "assistantStreaming",
+            "sharing",
+            "integrations",
+            "deleteAccount",
+          ]);
           for (const key of ALL_KEYS) {
-            capabilities[key] = { status: "available" };
+            capabilities[key] = unsupportedByDefault.has(key)
+              ? {
+                  status: "unavailable",
+                  reason: "Not yet enabled on the connected Vinxa backend.",
+                }
+              : { status: "available" };
           }
           return { backendReachable: true, capabilities };
         } catch (healthErr) {

@@ -40,6 +40,7 @@ export class ApiError extends Error {
 
 // Stored strictly in memory (never in localStorage or sessionStorage)
 let inMemoryAccessToken: string | null = null;
+let inMemoryRefreshToken: string | null = null;
 let authExpiredListeners: Array<() => void> = [];
 let refreshPromise: Promise<string | null> | null = null;
 
@@ -51,8 +52,17 @@ export function getAccessToken(): string | null {
   return inMemoryAccessToken;
 }
 
+export function setRefreshToken(token: string | null): void {
+  inMemoryRefreshToken = token;
+}
+
+export function getRefreshToken(): string | null {
+  return inMemoryRefreshToken;
+}
+
 export function clearAccessToken(): void {
   inMemoryAccessToken = null;
+  inMemoryRefreshToken = null;
 }
 
 export function subscribeAuthExpired(listener: () => void): () => void {
@@ -203,14 +213,15 @@ apiClient.interceptors.response.use(
       try {
         if (!refreshPromise) {
           refreshPromise = axios
-            .post<{ accessToken?: string }>(
+            .post<{ accessToken?: string; token?: string; refreshToken?: string }>(
               `${API_BASE_URL}/auth/refresh`,
-              {},
+              inMemoryRefreshToken ? { refreshToken: inMemoryRefreshToken } : {},
               { withCredentials: true, timeout: 8000 }
             )
             .then((res) => {
-              const token = res.data?.accessToken ?? null;
+              const token = res.data?.token ?? res.data?.accessToken ?? null;
               if (token) setAccessToken(token);
+              if (res.data?.refreshToken) setRefreshToken(res.data.refreshToken);
               return token;
             })
             .finally(() => {

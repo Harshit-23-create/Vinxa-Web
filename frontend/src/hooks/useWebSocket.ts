@@ -87,11 +87,13 @@ export function useWebSocket(handlers: UseWebSocketHandlers = {}) {
     ) => {
       const base = WS_BASE_URL.replace(/^http/, "ws").replace(/\/$/, "");
       const token = getAccessToken();
-      const qs = token ? `?token=${encodeURIComponent(token)}` : "";
-      const url = `${base}/ws/meetings/${encodeURIComponent(meetingId)}${qs}`;
+      const url = `${base}/ws/meetings/${encodeURIComponent(meetingId)}`;
+      const protocols = token
+        ? ["vinxa.v1", `bearer.${token}`]
+        : ["vinxa.v1"];
 
       setState(attempt > 0 ? "reconnecting" : "connecting");
-      const ws = new WebSocket(url);
+      const ws = new WebSocket(url, protocols);
       ws.binaryType = "arraybuffer";
       nativeWsRef.current = ws;
 
@@ -101,8 +103,8 @@ export function useWebSocket(handlers: UseWebSocketHandlers = {}) {
         setLastError(null);
         ws.send(
           JSON.stringify({
-            event: "meeting:join",
-            payload: { meetingId, ...joinPayload },
+            type: "audio.start",
+            format: { encoding: "linear16", sampleRate: 16000, channels: 1 },
           })
         );
       };
@@ -110,31 +112,98 @@ export function useWebSocket(handlers: UseWebSocketHandlers = {}) {
       ws.onmessage = (evt) => {
         try {
           const msg = JSON.parse(String(evt.data)) as {
-            event: string;
-            payload: unknown;
+            event?: string;
+            type?: string;
+            payload?: unknown;
+            segment?: unknown;
+            text?: string;
+            speaker?: number | string | null;
+            speakerLabel?: string | null;
+            startMs?: number;
+            endMs?: number;
+            id?: string;
+            tempId?: string;
+            meetingId?: string;
+            sessionId?: string;
+            status?: WsMeetingStatusPayload["status"];
+            message?: string;
           };
-          if (msg.event === "session:ready") {
+          const evtName = msg.type || msg.event || "";
+          const payload = msg.payload ?? msg;
+
+          if (evtName === "session:ready" || evtName === "session.ready") {
             handlersRef.current.onSessionReady?.(
-              msg.payload as { meetingId: string; sessionId: string }
+              payload as { meetingId: string; sessionId: string }
             );
-          } else if (msg.event === "transcript:interim") {
-            handlersRef.current.onInterimTranscript?.(
-              msg.payload as WsTranscriptPayload
-            );
-          } else if (msg.event === "transcript:final") {
-            handlersRef.current.onFinalTranscript?.(
-              msg.payload as WsTranscriptPayload
-            );
-          } else if (msg.event === "highlight:created") {
+          } else if (
+            evtName === "transcript:interim" ||
+            evtName === "transcript.interim"
+          ) {
+            const p = payload as WsTranscriptPayload & {
+              startMs?: number;
+              speakerLabel?: string;
+            };
+            handlersRef.current.onInterimTranscript?.({
+              ...p,
+              id: p.id || `interim-${Date.now()}`,
+              speaker:
+                p.speakerLabel ||
+                (typeof p.speaker === "string"
+                  ? p.speaker
+                  : p.speaker != null
+                  ? `Speaker ${Number(p.speaker) + 1}`
+                  : "Speaker"),
+              startTime:
+                typeof p.startTime === "number"
+                  ? p.startTime
+                  : Math.round((p.startMs ?? 0) / 1000),
+            });
+          } else if (
+            evtName === "transcript:final" ||
+            evtName === "transcript.final"
+          ) {
+            const rawSeg = (msg.segment ?? payload) as WsTranscriptPayload & {
+              startMs?: number;
+              endMs?: number;
+              speakerLabel?: string;
+            };
+            handlersRef.current.onFinalTranscript?.({
+              ...rawSeg,
+              id: rawSeg.id || `seg-${Date.now()}`,
+              speaker:
+                rawSeg.speakerLabel ||
+                (typeof rawSeg.speaker === "string"
+                  ? rawSeg.speaker
+                  : rawSeg.speaker != null
+                  ? `Speaker ${Number(rawSeg.speaker) + 1}`
+                  : "Speaker"),
+              startTime:
+                typeof rawSeg.startTime === "number"
+                  ? rawSeg.startTime
+                  : Math.round((rawSeg.startMs ?? 0) / 1000),
+              endTime:
+                typeof rawSeg.endTime === "number"
+                  ? rawSeg.endTime
+                  : rawSeg.endMs
+                  ? Math.round(rawSeg.endMs / 1000)
+                  : undefined,
+            });
+          } else if (
+            evtName === "highlight:created" ||
+            evtName === "highlight.created"
+          ) {
             handlersRef.current.onHighlightCreated?.(
-              msg.payload as WsHighlightPayload
+              payload as WsHighlightPayload
             );
-          } else if (msg.event === "meeting:status") {
+          } else if (
+            evtName === "meeting:status" ||
+            evtName === "meeting.status"
+          ) {
             handlersRef.current.onMeetingStatus?.(
-              msg.payload as WsMeetingStatusPayload
+              payload as WsMeetingStatusPayload
             );
-          } else if (msg.event === "error") {
-            const p = msg.payload as { message: string; recoverable?: boolean };
+          } else if (evtName === "error") {
+            const p = payload as { message: string; recoverable?: boolean };
             setLastError(p.message);
             handlersRef.current.onServerError?.(p);
           }
@@ -282,6 +351,43 @@ export function useWebSocket(handlers: UseWebSocketHandlers = {}) {
       return true;
     }
     if (nativeWsRef.current?.readyState === WebSocket.OPEN) {
+      if (
+        event === "audio:chunk" &&
+        payload &&
+        typeof payload === "object" &&
+        "data" in payload
+      ) {
+        const data = (payload as { data: ArrayBuffer }).data;
+        nativeWsRef.current.send(data);
+        return true;
+      }
+      if (event === "meeting:pause") {
+        nativeWsRef.current.send(JSON.stringify({ type: "audio.pause" }));
+        return true;
+      }
+      if (event === "meeting:resume") {
+        nativeWsRef.current.send(JSON.stringify({ type: "audio.resume" }));
+        return true;
+      }
+      if (event === "meeting:stop") {
+        nativeWsRef.current.send(JSON.stringify({ type: "audio.stop" }));
+        return true;
+      }
+      if (
+        event === "meeting:highlight" &&
+        payload &&
+        typeof payload === "object"
+      ) {
+        const p = payload as { timestampSeconds?: number; label?: string };
+        nativeWsRef.current.send(
+          JSON.stringify({
+            type: "highlight.add",
+            timestampMs: Math.max(0, Math.round((p.timestampSeconds ?? 0) * 1000)),
+            note: p.label || "Highlight",
+          })
+        );
+        return true;
+      }
       nativeWsRef.current.send(JSON.stringify({ event, payload }));
       return true;
     }

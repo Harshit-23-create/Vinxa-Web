@@ -1,5 +1,10 @@
 import type { User } from "@/types";
-import { apiClient, clearAccessToken, setAccessToken } from "./api";
+import {
+  apiClient,
+  clearAccessToken,
+  setAccessToken,
+  setRefreshToken,
+} from "./api";
 import {
   disableDemoMode,
   enableDemoMode,
@@ -10,6 +15,8 @@ import {
 export interface AuthResponse {
   user: User;
   accessToken?: string;
+  token?: string;
+  refreshToken?: string;
 }
 
 export interface RegisterPayload {
@@ -28,9 +35,9 @@ export interface LoginPayload {
 export const authService = {
   async login(payload: LoginPayload): Promise<User> {
     const res = await apiClient.post<AuthResponse>("/auth/login", payload);
-    if (res.data.accessToken) {
-      setAccessToken(res.data.accessToken);
-    }
+    const token = res.data.token ?? res.data.accessToken;
+    if (token) setAccessToken(token);
+    if (res.data.refreshToken) setRefreshToken(res.data.refreshToken);
     return res.data.user;
   },
 
@@ -40,10 +47,16 @@ export const authService = {
   },
 
   async register(payload: RegisterPayload): Promise<User> {
-    const res = await apiClient.post<AuthResponse>("/auth/register", payload);
-    if (res.data.accessToken) {
-      setAccessToken(res.data.accessToken);
-    }
+    const res = await apiClient.post<AuthResponse>("/auth/register", {
+      name: payload.name,
+      email: payload.email,
+      password: payload.password,
+      acceptPrivacyPolicy: payload.acceptPrivacy,
+      recordingConsentDefault: payload.recordingConsentAck,
+    });
+    const token = res.data.token ?? res.data.accessToken;
+    if (token) setAccessToken(token);
+    if (res.data.refreshToken) setRefreshToken(res.data.refreshToken);
     return res.data.user;
   },
 
@@ -88,9 +101,9 @@ export const authService = {
   },
 
   async completeOnboarding(micPermissionGranted?: boolean): Promise<User> {
-    const res = await apiClient.post<{ user: User }>("/auth/onboarding", {
-      completed: true,
-      micPermissionGranted,
+    const res = await apiClient.post<{ user: User }>("/users/me/onboarding", {
+      onboardingCompleted: true,
+      recordingConsentDefault: micPermissionGranted ?? true,
     });
     return res.data.user;
   },

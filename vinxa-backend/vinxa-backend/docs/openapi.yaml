@@ -1,0 +1,367 @@
+openapi: 3.1.0
+info:
+  title: Vinxa Web Backend API
+  version: 1.0.0
+  description: REST and WebSocket backend for Vinxa Web zero-install AI meeting intelligence platform.
+servers:
+  - url: /api/v1
+    description: API v1 base path
+  - url: /
+    description: Root probes
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            details: {}
+    User:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        email: { type: string, format: email }
+        onboardingCompleted: { type: boolean }
+        onboardingStep: { type: string }
+        privacyPolicyAcceptedAt: { type: string, format: date-time, nullable: true }
+        recordingConsentDefault: { type: boolean }
+        preferredLanguage: { type: string }
+        timezone: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    Meeting:
+      type: object
+      properties:
+        id: { type: string }
+        title: { type: string }
+        agenda: { type: string }
+        language: { type: string }
+        recordingMode: { type: string, enum: [mic, tab, combined] }
+        status: { type: string, enum: [created, recording, paused, finalizing, processing, completed, interrupted, failed] }
+        consentConfirmedAt: { type: string, format: date-time, nullable: true }
+        startedAt: { type: string, format: date-time, nullable: true }
+        pausedAt: { type: string, format: date-time, nullable: true }
+        interruptedAt: { type: string, format: date-time, nullable: true }
+        interruptionReason: { type: string, nullable: true }
+        endedAt: { type: string, format: date-time, nullable: true }
+        durationMs: { type: integer }
+        activeDurationMs: { type: integer }
+        streamCount: { type: integer }
+        speakerCount: { type: integer }
+        hasTranscript: { type: boolean }
+        hasNotes: { type: boolean }
+        audioSources:
+          type: object
+          properties:
+            mic: { type: object, properties: { active: { type: boolean }, muted: { type: boolean } } }
+            tab: { type: object, properties: { active: { type: boolean }, muted: { type: boolean } } }
+        failureReason: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+paths:
+  /health:
+    get:
+      summary: Liveness probe
+      responses:
+        '200': { description: Service and DB healthy }
+        '503': { description: Database unavailable }
+  /ready:
+    get:
+      summary: Readiness probe
+      responses:
+        '200': { description: Ready to accept traffic }
+        '503': { description: Shutting down or DB unavailable }
+  /auth/register:
+    post:
+      summary: Register a new user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password]
+              properties:
+                name: { type: string }
+                email: { type: string, format: email }
+                password: { type: string, minLength: 8 }
+                acceptPrivacyPolicy: { type: boolean }
+                recordingConsentDefault: { type: boolean }
+      responses:
+        '201': { description: Registered with access and refresh tokens }
+        '409': { description: Email already registered }
+  /auth/login:
+    post:
+      summary: Authenticate user and open session
+      responses:
+        '200': { description: Authenticated with access and refresh tokens }
+        '401': { description: Invalid credentials }
+  /auth/refresh:
+    post:
+      summary: Rotate refresh token and issue new access token
+      responses:
+        '200': { description: Tokens rotated }
+        '401': { description: Invalid, expired, or reused refresh token }
+  /auth/forgot-password:
+    post:
+      summary: Request SMTP password reset email
+      responses:
+        '202': { description: Reset email queued if account exists }
+  /auth/reset-password:
+    post:
+      summary: Consume single-use password reset token
+      responses:
+        '200': { description: Password updated and existing sessions revoked }
+        '400': { description: Invalid or expired reset token }
+  /auth/logout:
+    post:
+      security: [{ bearerAuth: [] }]
+      summary: Revoke current session and close active meeting streams
+      responses:
+        '204': { description: Logged out }
+  /auth/logout-all:
+    post:
+      security: [{ bearerAuth: [] }]
+      summary: Revoke all user sessions
+      responses:
+        '204': { description: All sessions revoked }
+  /auth/me:
+    get:
+      security: [{ bearerAuth: [] }]
+      summary: Get current authenticated user
+      responses:
+        '200': { description: User profile }
+  /users/me:
+    get:
+      security: [{ bearerAuth: [] }]
+      summary: Get current user profile and onboarding status
+      responses:
+        '200': { description: User profile }
+    patch:
+      security: [{ bearerAuth: [] }]
+      summary: Update profile, preferences, privacy acknowledgement, or onboarding
+      responses:
+        '200': { description: Updated user profile }
+  /users/me/onboarding:
+    post:
+      security: [{ bearerAuth: [] }]
+      summary: Update onboarding status and consent preferences
+      responses:
+        '200': { description: Updated user profile }
+  /users/me/password:
+    post:
+      security: [{ bearerAuth: [] }]
+      summary: Change password while authenticated
+      responses:
+        '200': { description: Password changed }
+  /dashboard:
+    get:
+      security: [{ bearerAuth: [] }]
+      summary: Dashboard aggregated stats, recent meetings, action items, and summaries
+      responses:
+        '200': { description: Dashboard data }
+  /dashboard/stats:
+    get:
+      security: [{ bearerAuth: [] }]
+      summary: Dashboard aggregated stats
+      responses:
+        '200': { description: Dashboard stats }
+  /dashboard/recent:
+    get:
+      security: [{ bearerAuth: [] }]
+      summary: Recent meetings with search/status/date/sort filters
+      responses:
+        '200': { description: Recent meetings }
+  /meetings:
+    post:
+      security: [{ bearerAuth: [] }]
+      summary: Create a meeting
+      responses:
+        '201': { description: Meeting created }
+    get:
+      security: [{ bearerAuth: [] }]
+      summary: Paginated meeting list with search, status, date range, and sorting
+      responses:
+        '200': { description: Meeting list and pagination }
+  /meetings/{id}:
+    get:
+      security: [{ bearerAuth: [] }]
+      summary: Get meeting details and session metadata
+      responses:
+        '200': { description: Meeting details }
+        '404': { description: Meeting not found }
+    patch:
+      security: [{ bearerAuth: [] }]
+      summary: Update meeting title, agenda, or language
+      responses:
+        '200': { description: Meeting updated }
+    delete:
+      security: [{ bearerAuth: [] }]
+      summary: Delete meeting and all associated records
+      responses:
+        '204': { description: Deleted }
+        '409': { description: Cannot delete while recording or finalizing }
+  /meetings/{id}/start:
+    post:
+      security: [{ bearerAuth: [] }]
+      summary: Confirm recording consent and transition created -> recording
+      responses:
+        '200': { description: Recording started }
+  /meetings/{id}/pause:
+    post:
+      security: [{ bearerAuth: [] }]
+      summary: Transition recording -> paused and flush active stream
+      responses:
+        '200': { description: Recording paused }
+  /meetings/{id}/resume:
+    post:
+      security: [{ bearerAuth: [] }]
+      summary: Transition paused/interrupted -> recording
+      responses:
+        '200': { description: Recording resumed }
+  /meetings/{id}/stop:
+    post:
+      security: [{ bearerAuth: [] }]
+      summary: Finalize audio streams, queue AI intelligence, and return updated meeting
+      responses:
+        '200': { description: Recording stopped and processing queued }
+  /meetings/{id}/sources:
+    patch:
+      security: [{ bearerAuth: [] }]
+      summary: Toggle mute/active state for mic or tab audio source
+      responses:
+        '200': { description: Source state updated }
+  /meetings/{id}/status:
+    get:
+      security: [{ bearerAuth: [] }]
+      summary: Get live recording/processing status
+      responses:
+        '200': { description: Meeting status }
+  /meetings/{id}/transcript:
+    get:
+      security: [{ bearerAuth: [] }]
+      summary: Paginated transcript segments with keyword search, speaker, and source filters
+      responses:
+        '200': { description: Transcript segments }
+  /meetings/{id}/speakers:
+    get:
+      security: [{ bearerAuth: [] }]
+      summary: List detected speakers for a meeting
+      responses:
+        '200': { description: Speaker list }
+  /meetings/{id}/speakers/{speakerId}:
+    patch:
+      security: [{ bearerAuth: [] }]
+      summary: Rename a speaker label across speaker and transcript records
+      responses:
+        '200': { description: Speaker renamed }
+  /meetings/{id}/notes:
+    get:
+      security: [{ bearerAuth: [] }]
+      summary: Retrieve structured AI meeting notes
+      responses:
+        '200': { description: Meeting intelligence notes }
+    patch:
+      security: [{ bearerAuth: [] }]
+      summary: Edit meeting notes and record new version snapshot
+      responses:
+        '200': { description: Notes updated }
+  /meetings/{id}/notes/versions:
+    get:
+      security: [{ bearerAuth: [] }]
+      summary: Retrieve notes version history
+      responses:
+        '200': { description: Version snapshots }
+  /meetings/{id}/notes/retry:
+    post:
+      security: [{ bearerAuth: [] }]
+      summary: Retry or regenerate AI notes while preserving user edits by default
+      responses:
+        '202': { description: Processing job queued }
+  /meetings/{id}/evidence/{segmentId}:
+    get:
+      security: [{ bearerAuth: [] }]
+      summary: Retrieve transcript segment backing an evidence citation
+      responses:
+        '200': { description: Evidence segment }
+  /meetings/{id}/highlights:
+    get:
+      security: [{ bearerAuth: [] }]
+      summary: List timestamped highlights/bookmarks
+      responses:
+        '200': { description: Highlights list }
+    post:
+      security: [{ bearerAuth: [] }]
+      summary: Create a timestamped highlight/bookmark
+      responses:
+        '201': { description: Highlight created }
+  /meetings/{id}/highlights/{highlightId}:
+    patch:
+      security: [{ bearerAuth: [] }]
+      summary: Update a highlight
+      responses:
+        '200': { description: Highlight updated }
+    delete:
+      security: [{ bearerAuth: [] }]
+      summary: Delete a highlight
+      responses:
+        '204': { description: Highlight deleted }
+  /meetings/{id}/action-items:
+    get:
+      security: [{ bearerAuth: [] }]
+      summary: List action items for a meeting
+      responses:
+        '200': { description: Action items }
+    post:
+      security: [{ bearerAuth: [] }]
+      summary: Create a custom action item in a meeting
+      responses:
+        '201': { description: Action item created }
+  /meetings/{id}/action-items/{actionId}:
+    patch:
+      security: [{ bearerAuth: [] }]
+      summary: Update an action item in a meeting
+      responses:
+        '200': { description: Action item updated }
+    delete:
+      security: [{ bearerAuth: [] }]
+      summary: Delete an action item
+      responses:
+        '204': { description: Action item deleted }
+  /meetings/{id}/export:
+    get:
+      security: [{ bearerAuth: [] }]
+      summary: Export meeting notes and transcript as md, txt, or json
+      parameters:
+        - in: query
+          name: format
+          schema: { type: string, enum: [md, txt, json], default: md }
+      responses:
+        '200': { description: Exported file content }
+  /action-items:
+    get:
+      security: [{ bearerAuth: [] }]
+      summary: Query authenticated user action items across meetings (pending, overdue, upcoming)
+      responses:
+        '200': { description: Paginated action items }
+  /action-items/{actionId}:
+    patch:
+      security: [{ bearerAuth: [] }]
+      summary: Update action item status, owner, due date, or priority
+      responses:
+        '200': { description: Action item updated }
+    delete:
+      security: [{ bearerAuth: [] }]
+      summary: Delete an action item
+      responses:
+        '204': { description: Action item deleted }
